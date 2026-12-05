@@ -5,10 +5,23 @@
 #ifndef CHESS_ENGINE_H
 #define CHESS_ENGINE_H
 
+#include <memory>
+
 #include "glad/glad.h"
 #include "GLFW/glfw3.h"
 
 #include "glm/glm.hpp"
+
+class bot;
+
+static const int PIECE_VAL[] = {
+    100, //pawn
+    320, //knight
+    330, //bishop
+    500, //rook
+    900, //queen
+    0, //king
+};
 
 enum piece {
     PAWN,
@@ -33,11 +46,16 @@ struct boardLayout {
 struct pieceOnBoard {
     side color;
     piece type;
+    bool drawCircle = false;
+    bool hasMoved = false;
 };
 
 //handles rendering and gameplay
 class engine {
 public:
+    engine();
+    ~engine();
+
     int init();
 
     void update();
@@ -47,7 +65,9 @@ public:
 
     void resetBoard();
 
-    bool isSqaureValid(glm::ivec2 square, glm::ivec2 pAt, piece p);
+    bool isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p);
+
+    int evaluate();
 
     std::vector<std::vector<pieceOnBoard*>> board;
 
@@ -58,7 +78,17 @@ public:
 
     glm::ivec2 piecesTexSize = glm::ivec2(384, 3200);
     glm::ivec2 boardTexSize = glm::ivec2(64, 3520);
+    glm::ivec2 epSquare=glm::ivec2(-1);
+
+    side playsAs = WHITE;
+    side turn = WHITE;
+
+    //0 to 1, game is in blacks favor -> whites
+    float eval = 0.5f;
+    double lastFrameTime = 0.0;
 private:
+    std::unique_ptr<bot> ai;
+
     unsigned int shader_program;
 
     unsigned int board_tex_atlas;
@@ -75,6 +105,8 @@ private:
     void initQuad();
     void drawTile(unsigned int texture, glm::ivec2 texSize, glm::ivec2 tilePos, glm::vec2 pos, glm::vec2 size);
     void drawPiece(piece p, side s, glm::vec2 pos, float size);
+    bool pathClear(glm::ivec2 from, glm::ivec2 to);
+    void drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 col);
 };
 
 

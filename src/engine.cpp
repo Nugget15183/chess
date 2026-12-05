@@ -1,12 +1,18 @@
 #include "engine.h"
 
+#include "bot.h"
 #include "util.h"
 #include "glad/glad.h"
 #include "GLFW/glfw3.h"
 
 #include "stb_image.h"
 
+
 using namespace util;
+
+static bool pressed = false;
+static pieceOnBoard* selected;
+static glm::ivec2 moveFrom(-1);
 
 static const int PIECE_COLUMN[] = {
     5, //pawn
@@ -22,14 +28,14 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
 }
 
 void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
-    static bool pressed = false;
-    static pieceOnBoard* selected;
-    static glm::ivec2 moveFrom(-1);
-
     engine *e = (engine*)glfwGetWindowUserPointer(window);
 
+    if (e->playsAs != e->turn) return;
+
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
-        if (pressed)return;
+        pressed = false;
+        moveFrom = {-1,-1};
+        selected = nullptr;
 
         glm::ivec2 sq = e->getHoveredSquare();
 
@@ -48,21 +54,14 @@ void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
 
         glm::ivec2 sq = e->getHoveredSquare();
 
-        if (sq==moveFrom) {
+        if (sq==moveFrom || (sq.x<0 || sq.y<0)) {
             pressed = false;
             moveFrom = {-1,-1};
             selected = nullptr;
             return;
         }
 
-        if (sq.x<0 || sq.y<0) {
-            pressed = false;
-            moveFrom = {-1,-1};
-            selected = nullptr;
-            return;
-        }
-
-        if (e->isSqaureValid(sq, moveFrom, selected->type)) {
+        if (e->isSqareValid(sq, moveFrom, *selected)) {
             pieceOnBoard *taking = e->board[sq.x][sq.y];
             if (taking != nullptr) {
                 if (taking->color==selected->color) {
@@ -74,9 +73,28 @@ void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
                 info(INFO, "Captured piece");
             }
 
+            if (selected->type == PAWN && sq.x != moveFrom.x && e->board[sq.x][sq.y] == nullptr) {
+                delete e->board[sq.x][moveFrom.y];
+                e->board[sq.x][moveFrom.y]=nullptr;
+                info(INFO, "en passant");
+            }
+
+            if (selected->type == PAWN && abs(sq.y - moveFrom.y) == 2) {
+                e->epSquare = glm::ivec2(moveFrom.x, (moveFrom.y + sq.y) / 2);
+            } else {
+                e->epSquare = glm::ivec2(-1);
+            }
+
             e->board[sq.x][sq.y] = selected;
             e->board[moveFrom.x][moveFrom.y] = nullptr;
 
+            selected->hasMoved = true;
+            pressed = false;
+            moveFrom = {-1,-1};
+            selected = nullptr;
+
+            e->turn = e->playsAs == WHITE ? BLACK : WHITE;;
+        } else {
             pressed = false;
             moveFrom = {-1,-1};
             selected = nullptr;
@@ -84,9 +102,64 @@ void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
     }
 }
 
-//temp
-bool engine::isSqaureValid(glm::ivec2 square, glm::ivec2 pAt, piece p) {
+bool engine::pathClear(glm::ivec2 from, glm::ivec2 to) {
+    glm::ivec2 d = to - from;
+    glm::ivec2 step(d.x > 0 ? 1 : (d.x < 0 ? -1 : 0), d.y > 0 ? 1 : (d.y < 0 ? -1 : 0));
+
+    for (glm::ivec2 c = from + step; c != to; c += step) {
+        if (board[c.x][c.y] != nullptr) {
+            return false;
+        }
+    }
+
     return true;
+}
+
+bool engine::isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p) {
+    pieceOnBoard* target = board[square.x][square.y];
+    if (target != nullptr) {
+        if (target->color == p.color) return false;
+    }
+
+    glm::ivec2 d = square - pAt;
+    bool straight = d.x == 0 || d.y == 0;
+    bool diag = abs(d.x) == abs(d.y);
+    bool isValid = false;
+
+    if (p.type == PAWN) {
+        int yFlip = (p.color == WHITE) ? 1 : -1;
+        int dy = d.y * yFlip;
+
+        if (d.x == 0) {
+            if (dy == 1) {
+                isValid = target == nullptr;
+            } else if (dy == 2 && !p.hasMoved) {
+                isValid = target == nullptr && board[pAt.x][pAt.y + yFlip] == nullptr;
+            }
+        } else if (abs(d.x) == 1 && dy == 1) {
+            bool capture = target != nullptr;
+
+            bool enPassant = target == nullptr && square == epSquare;
+            if (enPassant) {
+                pieceOnBoard* victim = board[square.x][pAt.y];
+                enPassant = victim && victim->type == PAWN && victim->color != p.color;
+            }
+
+            isValid = capture || enPassant;
+        }
+    } else if (p.type == KNIGHT) {
+        isValid = (abs(d.x) == 2 && abs(d.y) == 1) || (abs(d.x) == 1 && abs(d.y) == 2);
+    } else if (p.type == BISHOP) {
+        isValid = diag && pathClear(pAt, square);
+    } else if (p.type == ROOK) {
+        isValid = straight && pathClear(pAt, square);
+    } else if (p.type == QUEEN) {
+        isValid = (straight || diag) && pathClear(pAt, square);
+    } else if (p.type == KING) {
+        isValid = abs(d.x) <= 1 && abs(d.y) <= 1;
+    }
+
+    return isValid;
 }
 
 int engine::init() {
@@ -156,17 +229,41 @@ int engine::init() {
 
     resetBoard();
 
+    ai = std::make_unique<bot>(this);
+
     info(INFO, "Initialized Successfully.");
     return 0;
 }
 
+int engine::evaluate() {
+    int score = 0;
+
+    for (int x=0; x < 8; x++) {
+        for (int y=0; y < 8; y++) {
+            pieceOnBoard* p = board[x][y];
+            if (p != nullptr) {
+                score += (p->color == WHITE ? 1 : -1) * PIECE_VAL[p->type];
+            }
+        }
+    }
+
+    return score;
+}
+
 void engine::update() {
     glfwPollEvents();
+    if (turn != playsAs) {
+        ai->botMove(3);
+    }
 }
 
 void engine::render() {
     int w, h;
     glfwGetFramebufferSize(window, &w, &h);
+
+    double now = glfwGetTime();
+    float dt = now - lastFrameTime;
+    lastFrameTime = now;
 
     glClearColor(0.1f, 0.1f, 0.12f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -181,18 +278,40 @@ void engine::render() {
     //draw board
     for (int x=0; x<8; x++) {
         for (int y=0; y<8; y++) {
+            bool showDot = pressed && selected && isSqareValid(glm::ivec2(x,y), moveFrom, *selected);
+            glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), showDot);
+
             int col = ((x+y)%2==0) ? 1 : 0;
             drawTile(board_tex_atlas, boardTexSize, glm::ivec2(col,boardImage), origin + glm::vec2(x,y)*sq, glm::vec2(sq));
         }
     }
 
+    glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), 0);
+
     for (int x = 0; x < 8; x++) {
         for (int y = 0; y < 8; y++) {
+            bool showDot = pressed && selected && isSqareValid(glm::ivec2(x,y), moveFrom, *selected);
+            glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), showDot);
+
             pieceOnBoard* p = board[x][y];
             if (!p) continue;
+
             drawPiece(p->type, p->color, origin + glm::vec2(x, y) * sq, sq);
         }
     }
+
+    glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), 0);
+
+    float target = 0.5f + 0.5f * std::tanh(evaluate() / 400.0f);
+    eval += (target - eval) * std::min(1.0f, dt * 8.0f);
+
+    float bw = sq * 0.3f;
+    float bh = sq * 8.0f;
+    glm::vec2 barPos(origin.x - bw - sq * 0.15f, origin.y);
+
+    drawRect(barPos, glm::vec2(bw, bh), glm::vec4(0.15f, 0.15f, 0.15f, 1.0f));
+    drawRect(barPos, glm::vec2(bw, bh*eval), glm::vec4(0.92f, 0.92f, 0.92f, 1.0f));
+    drawRect(barPos + glm::vec2(0, bh * 0.5f - 1), glm::vec2(bw, 2), glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
 
     glfwSwapBuffers(window);
 }
@@ -286,6 +405,8 @@ void engine::resetBoard() {
 
     board.assign(8, std::vector<pieceOnBoard*>(8,nullptr));
 
+    epSquare = glm::ivec2(-1);
+
     piece back[8] = { ROOK, KNIGHT, BISHOP, QUEEN, KING, BISHOP, KNIGHT, ROOK };
     for (int x = 0; x < 8; x++) {
         board[x][0] = new pieceOnBoard{ WHITE, back[x] };
@@ -294,3 +415,19 @@ void engine::resetBoard() {
         board[x][7] = new pieceOnBoard{ BLACK, back[x] };
     }
 }
+
+void engine::drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 col) {
+    glUniform1i(glGetUniformLocation(shader_program, "uSolid"), 1);
+    glUniform4f(glGetUniformLocation(shader_program, "uColor"), col.r, col.g, col.b, col.a);
+    glUniform2f(glGetUniformLocation(shader_program, "uPos"), pos.x, pos.y);
+    glUniform2f(glGetUniformLocation(shader_program, "uSize"), size.x, size.y);
+
+    glBindVertexArray(vao);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+
+    glUniform1i(glGetUniformLocation(shader_program, "uSolid"), 0);
+}
+
+engine::engine() {}
+engine::~engine() {}
+

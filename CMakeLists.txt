@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.0)
 project(chess)
 
 set(CMAKE_CXX_STANDARD 20)
-
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 #build glm
 add_library(glm INTERFACE)
@@ -21,8 +21,8 @@ add_subdirectory(packages/glfw-3.5.1)
 add_executable(chess src/main.cpp
         src/grader.cpp
         src/grader.h
-        src/ai.cpp
-        src/ai.h
+        src/bot.cpp
+        src/bot.h
         src/engine.cpp
         src/engine.h
         src/util.h

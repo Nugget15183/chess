@@ -135,6 +135,10 @@ namespace util {
 
         return { {u0, v0}, {u1, v1} };
     }
+
+    inline glm::ivec2 rotate(glm::ivec2 v) {
+        return glm::ivec2(v.y, -v.x);
+    }
 }
 
 #endif //CHESS_UTIL_H
