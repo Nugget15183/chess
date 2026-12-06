@@ -73,12 +73,13 @@ void mouse_callback(GLFWwindow *window, int button, int action, int mods) {
         selected = nullptr;
 
         glm::ivec2 sq = e->getHoveredSquare();
+        if (sq.x < 0) return;
 
-        if (e->board[sq.x][sq.y]) {
-            if (e->board[sq.x][sq.y]->color != e->playsAs) {
-                return;
-            }
-        }
+        if (e->board[sq.x][sq.y] && e->board[sq.x][sq.y]->color != e->playsAs) return;
+
+        moveFrom = sq;
+        pressed = true;
+        selected = e->board[sq.x][sq.y];
 
         if (sq.x >= 0) {
             moveFrom = sq;
@@ -601,7 +602,7 @@ bool engine::attacks(glm::ivec2 from, glm::ivec2 to, const pieceOnBoard &p) {
 }
 
 bool engine::isSquareAttacked(glm::ivec2 sq, side by) {
-    static const int KN[8][2] = {{1,2}, {2,1}, {1, -2}, {1, -2}, {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}};
+    static const int KN[8][2] = {{1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2}};
     static const int DIR[8][2] = {{1,0}, {-1,0},{0,1}, {0,-1}, {1,1}, {1,-1},{-1,1},{-1,-1}};
 
     auto at = [&](int x, int y) {
@@ -609,8 +610,8 @@ bool engine::isSquareAttacked(glm::ivec2 sq, side by) {
     };
 
     int py = sq.y + (by == WHITE ? -1 : 1);
-    for (int dx = -1; dx <= 1; dx+=2) {
-        pieceOnBoard *p = board[dx][py];
+    for (int dx = -1; dx <= 1; dx += 2) {
+        pieceOnBoard *p = at(sq.x + dx, py);
         if (p && p->color == by && p->type == PAWN) return true;
     }
 
@@ -736,7 +737,7 @@ uint64_t engine::hashPosition(side toMove) {
         if (unmoved(0, 0, ROOK, WHITE)) mask |= 2;
     }
 
-    if (unmoved(4, 0, KING, BLACK)) {
+    if (unmoved(4, 7, KING, BLACK)) {
         if (unmoved(7, 7, ROOK, BLACK)) mask |= 4;
         if (unmoved(0, 7, ROOK, BLACK)) mask |= 8;
     }
