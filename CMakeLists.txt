@@ -19,8 +19,6 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(packages/glfw-3.5.1)
 
 add_executable(chess src/main.cpp
-        src/grader.cpp
-        src/grader.h
         src/bot.cpp
         src/bot.h
         src/engine.cpp

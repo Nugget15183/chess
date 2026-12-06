@@ -1,5 +1,7 @@
 #include "engine.h"
 
+#include <random>
+
 #include "bot.h"
 #include "bot.h"
 #include "util.h"
@@ -8,11 +10,43 @@
 
 #include "stb_image.h"
 
-
 using namespace util;
 
+namespace {
+    struct Zobrist {
+        uint64_t piece[12][64];
+        uint64_t blackToMove;
+        uint64_t castle[16];
+        uint64_t ep[8];
+
+        Zobrist() {
+            std::mt19937_64 rng(0x9E3779B97F4A7C15ULL);
+
+            for (auto &a : piece) {
+                for (auto &v : a) {
+                    v=rng();
+                }
+            }
+
+            blackToMove=rng();
+            for (auto &a : castle) {
+                a=rng();
+            }
+
+            for (auto &a : ep) {
+                a=rng();
+            }
+        }
+    };
+
+    const Zobrist& Z() {
+        static Zobrist z;
+        return z;
+    };
+}
+
 static bool pressed = false;
-static pieceOnBoard* selected;
+static pieceOnBoard *selected;
 static glm::ivec2 moveFrom(-1);
 
 static const int PIECE_COLUMN[] = {
@@ -24,40 +58,46 @@ static const int PIECE_COLUMN[] = {
     0, //king
 };
 
-void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
+void framebuffer_size_callback(GLFWwindow *window, int width, int height) {
     glViewport(0, 0, width, height);
 }
 
-void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
-    engine *e = (engine*)glfwGetWindowUserPointer(window);
+void mouse_callback(GLFWwindow *window, int button, int action, int mods) {
+    engine *e = (engine *) glfwGetWindowUserPointer(window);
 
     if (e->playsAs != e->turn) return;
 
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
         pressed = false;
-        moveFrom = {-1,-1};
+        moveFrom = {-1, -1};
         selected = nullptr;
 
         glm::ivec2 sq = e->getHoveredSquare();
 
-        if (sq.x>=0) {
+        if (e->board[sq.x][sq.y]) {
+            if (e->board[sq.x][sq.y]->color != e->playsAs) {
+                return;
+            }
+        }
+
+        if (sq.x >= 0) {
             moveFrom = sq;
             pressed = true;
             selected = e->board[sq.x][sq.y];
         }
     } else if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
-        if (!pressed || selected==nullptr) {
+        if (!pressed || selected == nullptr) {
             pressed = false;
-            moveFrom = {-1,-1};
+            moveFrom = {-1, -1};
             selected = nullptr;
             return;
         }
 
         glm::ivec2 sq = e->getHoveredSquare();
 
-        if (sq==moveFrom || (sq.x<0 || sq.y<0)) {
+        if (sq == moveFrom || (sq.x < 0 || sq.y < 0)) {
             pressed = false;
-            moveFrom = {-1,-1};
+            moveFrom = {-1, -1};
             selected = nullptr;
             return;
         }
@@ -66,7 +106,7 @@ void mouse_callback(GLFWwindow* window, int button, int action, int mods) {
             e->makeMove(moveFrom, sq);
         }
         pressed = false;
-        moveFrom = {-1,-1};
+        moveFrom = {-1, -1};
         selected = nullptr;
     }
 }
@@ -85,7 +125,7 @@ bool engine::pathClear(glm::ivec2 from, glm::ivec2 to) {
 }
 
 bool engine::isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p) {
-    pieceOnBoard* target = board[square.x][square.y];
+    pieceOnBoard *target = board[square.x][square.y];
     if (target != nullptr) {
         if (target->color == p.color) return false;
     }
@@ -110,7 +150,7 @@ bool engine::isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p) {
 
             bool enPassant = target == nullptr && square == epSquare;
             if (enPassant) {
-                pieceOnBoard* victim = board[square.x][pAt.y];
+                pieceOnBoard *victim = board[square.x][pAt.y];
                 enPassant = victim && victim->type == PAWN && victim->color != p.color;
             }
 
@@ -127,15 +167,17 @@ bool engine::isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p) {
     } else if (p.type == KING) {
         isValid = abs(d.x) <= 1 && abs(d.y) <= 1;
 
-        if (!isValid && d.y == 0 && abs(d.x) == 2 && !p.hasMoved && target==nullptr) {
+        if (!isValid && d.y == 0 && abs(d.x) == 2 && !p.hasMoved && target == nullptr) {
             int dir = d.x > 0 ? 1 : -1;
             int rookX = dir > 0 ? 7 : 0;
 
-            pieceOnBoard* r = board[rookX][pAt.y];
+            pieceOnBoard *r = board[rookX][pAt.y];
 
             side enemy = p.color == WHITE ? BLACK : WHITE;
 
-            if (r && r->type==ROOK && r->color==p.color && !r->hasMoved && pathClear(pAt, glm::ivec2(rookX, pAt.y)) && !isSquareAttacked(pAt, enemy) && !isSquareAttacked(pAt + glm::ivec2(dir, 0), enemy) && !isSquareAttacked(square, enemy)) {
+            if (r && r->type == ROOK && r->color == p.color && !r->hasMoved && pathClear(pAt, glm::ivec2(rookX, pAt.y))
+                && !isSquareAttacked(pAt, enemy) && !isSquareAttacked(pAt + glm::ivec2(dir, 0), enemy) && !
+                isSquareAttacked(square, enemy)) {
                 isValid = true;
             }
         }
@@ -156,7 +198,7 @@ void engine::makeMove(glm::ivec2 from, glm::ivec2 to) {
     }
 
     if (p->type == KING && abs(to.x - from.x) == 2) {
-        int dir = (to.x-from.x) > 0 ? 1 : -1;
+        int dir = (to.x - from.x) > 0 ? 1 : -1;
         int rookFrom = dir > 0 ? 7 : 0;
         int rookTo = from.x + dir;
         board[rookTo][from.y] = board[rookFrom][from.y];
@@ -170,8 +212,10 @@ void engine::makeMove(glm::ivec2 from, glm::ivec2 to) {
     board[to.x][to.y] = p;
     board[from.x][from.y] = nullptr;
     p->hasMoved = true;
+    if (p->type == PAWN && (to.y == 7 || to.y == 0)) p->type = QUEEN;
 
     turn = turn == WHITE ? BLACK : WHITE;
+    history.push_back(hashPosition(turn));
 }
 
 int engine::init() {
@@ -194,11 +238,11 @@ int engine::init() {
         return -1;
     }
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(0);//0 = vsync off
+    glfwSwapInterval(0); //0 = vsync off
 
     info(INFO, "Loading Glad...");
     //load glad
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
+    if (!gladLoadGLLoader((GLADloadproc) glfwGetProcAddress)) {
         info(ERRO, "Failed to initialize GLAD");
         return -1;
     }
@@ -220,7 +264,10 @@ int engine::init() {
     //create shaders
     unsigned int vertShader = compileShader(GL_VERTEX_SHADER, "resources/main.vert");
     unsigned int fragShader = compileShader(GL_FRAGMENT_SHADER, "resources/main.frag");
-    if (!vertShader || !fragShader) { info(ERRO, "Failed to load main shaders."); return -1; }
+    if (!vertShader || !fragShader) {
+        info(ERRO, "Failed to load main shaders.");
+        return -1;
+    }
 
     //link shaders
     shader_program = linkShaders(vertShader, fragShader);
@@ -231,8 +278,14 @@ int engine::init() {
 
     board_tex_atlas = loadTexture("resources/Chess_Boards_32x32.png", 4);
     pieces_tex_atlas = loadTexture("resources/Chess_Pieces_32x32.png", 4);
-    if (!board_tex_atlas) { info(ERRO, "Failed to load board texture Atlas"); return -1; }
-    if (!pieces_tex_atlas) { info(ERRO, "Failed to load pieces texture Atlas"); return -1; }
+    if (!board_tex_atlas) {
+        info(ERRO, "Failed to load board texture Atlas");
+        return -1;
+    }
+    if (!pieces_tex_atlas) {
+        info(ERRO, "Failed to load pieces texture Atlas");
+        return -1;
+    }
 
     initQuad();
 
@@ -248,31 +301,78 @@ int engine::init() {
 }
 
 int engine::evaluate() {
-    int score = 0;
+    int score = 0, kmg = 0, keg = 0, phase = 0;
 
-    for (int x=0; x < 8; x++) {
-        for (int y=0; y < 8; y++) {
-            pieceOnBoard* p = board[x][y];
-            if (p != nullptr) {
-                score += (p->color == WHITE ? 1 : -1) * PIECE_VAL[p->type];
+    for (int x = 0; x < 8; x++) {
+        for (int y = 0; y < 8; y++) {
+            pieceOnBoard *p = board[x][y];
+            if (!p) continue;
+
+            int sign = (p->color == WHITE) ? 1 : -1;
+            int idx = ((p->color == WHITE) ? y : 7 - y) * 8 + x;
+            phase += PHASE[p->type];
+
+            if (p->type == KING) {
+                kmg += sign * PST[KING][idx];
+                keg += sign * KING_EG[idx];
+            } else {
+                score += sign * (PIECE_VAL[p->type] + PST[p->type][idx]);
             }
         }
     }
 
-    return score;
+    if (phase > 24) phase = 24;
+
+    return score + (kmg * phase + keg * (24 - phase)) / 24;
 }
 
 void engine::update() {
     glfwPollEvents();
-    if (!gameOver) {
-        if (turn != playsAs) {
-            ai->botMove(4);
-        }
+    if (gameOver) return;
 
-        if (!hasLegalMove(turn)) {
-            info(INFO, inCheck(turn) ? "Checkmake" : "Stalemate");
-            gameOver = true;
+    if (botDone) {
+        botThread.join();
+        botDone = false;
+        botThinking = false;
+        makeMove(botFrom, botTo);
+    }
+
+    if (botThinking) return;
+
+    if (std::count(history.begin(), history.end(), history.back()) >= 3) {
+        info(INFO, "Draw by repetition");
+        gameOver = true;
+        return;
+    }
+
+    if (!hasLegalMove(turn)) {
+        info(INFO, inCheck(turn) ? "Checkmate" : "Stalemate");
+        gameOver = true;
+        return;
+    }
+
+    if (turn != playsAs) {
+        cancel = false;
+        ai->snapshot();
+        botThinking = true;
+        botThread = std::thread([this] {
+            move m = ai->findMove(10, 1500);
+            if (!cancel) {
+                botFrom = m.from;
+                botTo = m.to;
+            }
+            botDone = true;
+        });
+    }
+
+    static bool lastF = false;
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS) {
+        if (!lastF) {
+            setPlayer(playsAs == WHITE ? BLACK : WHITE);
+            lastF = true;
         }
+    } else {
+        lastF = false;
     }
 }
 
@@ -288,7 +388,7 @@ void engine::render() {
     glClear(GL_COLOR_BUFFER_BIT);
 
     glUseProgram(shader_program);
-    glUniform2f(glGetUniformLocation(shader_program, "uRes"), (float)w, (float)h);
+    glUniform2f(glGetUniformLocation(shader_program, "uRes"), (float) w, (float) h);
 
     boardLayout b = getBoardLayout();
     float sq = b.sq;
@@ -297,20 +397,25 @@ void engine::render() {
     GLint tintLoc = glGetUniformLocation(shader_program, "uTint");
 
     //draw board
-    for (int x=0; x<8; x++) {
-        for (int y=0; y<8; y++) {
-            bool showDot = pressed && selected && isLegal(glm::ivec2(x,y), moveFrom, *selected);
+    for (int x = 0; x < 8; x++) {
+        for (int y = 0; y < 8; y++) {
+            bool showDot = pressed && selected && isLegal(glm::ivec2(x, y), moveFrom, *selected);
             glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), showDot);
 
-            glm::ivec2 s(x,y);
-            if (s==lastFrom || s==lastTo) {
+            glm::ivec2 s(x, y);
+            if (s == lastFrom || s == lastTo) {
                 glUniform4f(tintLoc, 1.0f, 0.85f, 0.2f, 0.45f);
             } else {
                 glUniform4f(tintLoc, 0.0f, 0.0f, 0.0f, 0.0f);
             }
 
-            int col = ((x+y)%2==0) ? 1 : 0;
-            drawTile(board_tex_atlas, boardTexSize, glm::ivec2(col,boardImage), origin + glm::vec2(x,y)*sq, glm::vec2(sq));
+            if (inCheck(turn) && (board[x][y] == nullptr ? false : (board[x][y]->type == KING && board[x][y]->color == turn))) {
+                glUniform4f(tintLoc, 1.0f, 0.0f, 0.0f, 0.45f);
+            }
+
+            glm::ivec2 v = viewSquare(x, y);
+            int col = ((x + y) % 2 == 0) ? 1 : 0;
+            drawTile(board_tex_atlas, boardTexSize, glm::ivec2(col, boardImage), origin + glm::vec2(v) * sq, glm::vec2(sq));
         }
     }
 
@@ -319,13 +424,14 @@ void engine::render() {
 
     for (int x = 0; x < 8; x++) {
         for (int y = 0; y < 8; y++) {
-            bool showDot = pressed && selected && isLegal(glm::ivec2(x,y), moveFrom, *selected);
+            bool showDot = pressed && selected && isLegal(glm::ivec2(x, y), moveFrom, *selected);
             glUniform1i(glGetUniformLocation(shader_program, "drawCircle"), showDot);
 
-            pieceOnBoard* p = board[x][y];
+            pieceOnBoard *p = board[x][y];
             if (!p) continue;
 
-            drawPiece(p->type, p->color, origin + glm::vec2(x, y) * sq, sq);
+            glm::ivec2 v = viewSquare(x, y);
+            drawPiece(p->type, p->color, origin + glm::vec2(v) * sq, sq);
         }
     }
 
@@ -339,7 +445,7 @@ void engine::render() {
     glm::vec2 barPos(origin.x - bw - sq * 0.15f, origin.y);
 
     drawRect(barPos, glm::vec2(bw, bh), glm::vec4(0.15f, 0.15f, 0.15f, 1.0f));
-    drawRect(barPos, glm::vec2(bw, bh*eval), glm::vec4(0.92f, 0.92f, 0.92f, 1.0f));
+    drawRect(barPos, glm::vec2(bw, bh * eval), glm::vec4(0.92f, 0.92f, 0.92f, 1.0f));
     drawRect(barPos + glm::vec2(0, bh * 0.5f - 1), glm::vec2(bw, 2), glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
 
     glfwSwapBuffers(window);
@@ -353,7 +459,7 @@ void engine::initQuad() {
         0.0f, 1.0f
     };
 
-    unsigned int idx[] = {0,1,2,2,3,0};
+    unsigned int idx[] = {0, 1, 2, 2, 3, 0};
 
     glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
@@ -367,7 +473,7 @@ void engine::initQuad() {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(idx), idx, GL_STATIC_DRAW);
 
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void *) 0);
     glEnableVertexAttribArray(0);
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -396,9 +502,9 @@ boardLayout engine::getBoardLayout() {
     int w, h;
     glfwGetFramebufferSize(window, &w, &h);
 
-    float sq = std::floor(std::min(w, h)/8.0f);
+    float sq = std::floor(std::min(w, h) / 8.0f);
 
-    glm::vec2 origin(std::floor((w-sq*8)/2.0f), std::floor((h-sq*8)/2.0f));
+    glm::vec2 origin(std::floor((w - sq * 8) / 2.0f), std::floor((h - sq * 8) / 2.0f));
 
     return {origin, sq};
 }
@@ -411,38 +517,56 @@ glm::ivec2 engine::getHoveredSquare() {
     glfwGetWindowSize(window, &ww, &wh);
     glfwGetFramebufferSize(window, &fw, &fh);
 
-    float px = (float)(mx * fw / ww);
-    float py = (float)(fh - my * fh / wh);
+    float px = (float) (mx * fw / ww);
+    float py = (float) (fh - my * fh / wh);
 
     boardLayout b = getBoardLayout();
-    int x = (int)std::floor((px-b.origin.x)/b.sq);
-    int y = (int)std::floor((py-b.origin.y)/b.sq);
+    int x = (int) std::floor((px - b.origin.x) / b.sq);
+    int y = (int) std::floor((py - b.origin.y) / b.sq);
 
-    if (x<0 || x>7 || y<0 || y>7) {
+    if (x < 0 || x > 7 || y < 0 || y > 7) {
         return glm::ivec2(-1);
     }
 
-    return glm::ivec2(x, y);
+    return viewSquare(x, y);
+}
+
+void engine::setPlayer(side s) {
+    stopBot();
+
+    playsAs = s;
+    turn = WHITE;
+    gameOver = false;
+    eval = 0.5f;
+
+    pressed = false;
+    selected = nullptr;
+    moveFrom = {-1, -1};
+
+    resetBoard();
 }
 
 void engine::resetBoard() {
-    for (auto& col : board) {
-        for (auto& p : col) {
+    for (auto &col: board) {
+        for (auto &p: col) {
             delete p;
         }
     }
 
-    board.assign(8, std::vector<pieceOnBoard*>(8,nullptr));
+    board.assign(8, std::vector<pieceOnBoard *>(8, nullptr));
 
     lastFrom = lastTo = epSquare = glm::ivec2(-1);
 
-    piece back[8] = { ROOK, KNIGHT, BISHOP, QUEEN, KING, BISHOP, KNIGHT, ROOK };
+    piece back[8] = {ROOK, KNIGHT, BISHOP, QUEEN, KING, BISHOP, KNIGHT, ROOK};
     for (int x = 0; x < 8; x++) {
-        board[x][0] = new pieceOnBoard{ WHITE, back[x] };
-        board[x][1] = new pieceOnBoard{ WHITE, PAWN };
-        board[x][6] = new pieceOnBoard{ BLACK, PAWN };
-        board[x][7] = new pieceOnBoard{ BLACK, back[x] };
+        board[x][0] = new pieceOnBoard{WHITE, back[x]};
+        board[x][1] = new pieceOnBoard{WHITE, PAWN};
+        board[x][6] = new pieceOnBoard{BLACK, PAWN};
+        board[x][7] = new pieceOnBoard{BLACK, back[x]};
     }
+
+    history.clear();
+    history.push_back(hashPosition(turn));
 }
 
 void engine::drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 col) {
@@ -457,10 +581,10 @@ void engine::drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 col) {
     glUniform1i(glGetUniformLocation(shader_program, "uSolid"), 0);
 }
 
-bool engine::attacks(glm::ivec2 from, glm::ivec2 to, const pieceOnBoard& p) {
+bool engine::attacks(glm::ivec2 from, glm::ivec2 to, const pieceOnBoard &p) {
     glm::ivec2 d = to - from;
 
-    if (d==glm::ivec2(0)) return false;
+    if (d == glm::ivec2(0)) return false;
 
     bool straight = d.x == 0 || d.y == 0;
     bool diag = abs(d.x) == abs(d.y);
@@ -477,10 +601,42 @@ bool engine::attacks(glm::ivec2 from, glm::ivec2 to, const pieceOnBoard& p) {
 }
 
 bool engine::isSquareAttacked(glm::ivec2 sq, side by) {
-    for (int x=0; x<8; x++) {
-        for (int y=0; y<8; y++) {
-            pieceOnBoard* p = board[x][y];
-            if (p && p->color == by && attacks({x,y}, sq, *p)) return true;
+    static const int KN[8][2] = {{1,2}, {2,1}, {1, -2}, {1, -2}, {-1, -2}, {-2, -1}, {-2, 1}, {-1, 2}};
+    static const int DIR[8][2] = {{1,0}, {-1,0},{0,1}, {0,-1}, {1,1}, {1,-1},{-1,1},{-1,-1}};
+
+    auto at = [&](int x, int y) {
+        return (x >= 0 && x < 8 && y >= 0 && y < 8) ? board[x][y] : nullptr;
+    };
+
+    int py = sq.y + (by == WHITE ? -1 : 1);
+    for (int dx = -1; dx <= 1; dx+=2) {
+        pieceOnBoard *p = board[dx][py];
+        if (p && p->color == by && p->type == PAWN) return true;
+    }
+
+    for (auto &o : KN) {
+        pieceOnBoard *p = at(sq.x + o[0], sq.y + o[1]);
+        if (p && p->color == by && p->type == KNIGHT) return true;
+    }
+
+    for (int d=0; d<8; d++) {
+        int x = sq.x + DIR[d][0], y = sq.y + DIR[d][1];
+
+        for (int step = 1; x >= 0 && x < 8 && y >= 0 && y < 8; step++) {
+            pieceOnBoard *p = board[x][y];
+            if (p) {
+                if (p->color == by) {
+                    bool diag = d >= 4;
+                    if (p->type == QUEEN) return true;
+                    if (diag && p->type == BISHOP) return true;
+                    if (!diag && p->type == ROOK) return true;
+                    if (step == 1 && p->type == KING) return true;
+                }
+                break;
+            }
+
+            x += DIR[d][0];
+            y += DIR[d][1];
         }
     }
 
@@ -488,13 +644,13 @@ bool engine::isSquareAttacked(glm::ivec2 sq, side by) {
 }
 
 bool engine::inCheck(side s) {
-    side enemy = s==WHITE ? BLACK : WHITE;
+    side enemy = s == WHITE ? BLACK : WHITE;
 
-    for (int x=0; x<8; x++) {
-        for (int y=0; y<8; y++) {
-            pieceOnBoard* p = board[x][y];
+    for (int x = 0; x < 8; x++) {
+        for (int y = 0; y < 8; y++) {
+            pieceOnBoard *p = board[x][y];
             if (p && p->type == KING && p->color == s) {
-                return isSquareAttacked({x,y}, enemy);
+                return isSquareAttacked({x, y}, enemy);
             }
         }
     }
@@ -502,16 +658,13 @@ bool engine::inCheck(side s) {
     return false;
 }
 
-bool engine::isLegal(glm::ivec2 to, glm::ivec2 from, pieceOnBoard p) {
-    if (!isSqareValid(to,from,p)) return false;
-
+bool engine::leavesKingSafe(glm::ivec2 to, glm::ivec2 from) {
     pieceOnBoard* mover = board[from.x][from.y];
     pieceOnBoard* captured = board[to.x][to.y];
 
     glm::ivec2 epPos(-1);
     pieceOnBoard* epVic = nullptr;
-
-    if (p.type == PAWN && to.x != from.x && captured == nullptr) {
+    if (mover->type == PAWN && to.x != from.x && captured == nullptr) {
         epPos = {to.x, from.y};
         epVic = board[epPos.x][epPos.y];
         board[epPos.x][epPos.y] = nullptr;
@@ -520,23 +673,26 @@ bool engine::isLegal(glm::ivec2 to, glm::ivec2 from, pieceOnBoard p) {
     board[to.x][to.y] = mover;
     board[from.x][from.y] = nullptr;
 
-    bool ok = !inCheck(p.color);
+    bool ok = !inCheck(mover->color);
 
     board[from.x][from.y] = mover;
     board[to.x][to.y] = captured;
-    if (epVic != nullptr) board[epPos.x][epPos.y] = epVic;
-
+    if (epVic) board[epPos.x][epPos.y] = epVic;
     return ok;
 }
 
+bool engine::isLegal(glm::ivec2 to, glm::ivec2 from, pieceOnBoard p) {
+    return isSqareValid(to, from, p) && leavesKingSafe(to, from);
+}
+
 bool engine::hasLegalMove(side s) {
-    for (int fx=0; fx<8; fx++) {
-        for (int fy=0; fy<8; fy++) {
-            pieceOnBoard* p = board[fx][fy];
+    for (int fx = 0; fx < 8; fx++) {
+        for (int fy = 0; fy < 8; fy++) {
+            pieceOnBoard *p = board[fx][fy];
             if (!p || p->color != s) continue;
 
-            for (int tx=0; tx<8; tx++) {
-                for (int ty=0; ty<8; ty++) {
+            for (int tx = 0; tx < 8; tx++) {
+                for (int ty = 0; ty < 8; ty++) {
                     if (isLegal({tx, ty}, {fx, fy}, *p)) {
                         return true;
                     }
@@ -548,5 +704,54 @@ bool engine::hasLegalMove(side s) {
     return false;
 }
 
-engine::engine() {}
-engine::~engine() {}
+void engine::stopBot() {
+    if (!botThread.joinable()) return;
+
+    cancel = true;
+    botThread.join();
+    botThinking = false;
+    botDone = false;
+    cancel = false;
+}
+
+uint64_t engine::hashPosition(side toMove) {
+    const Zobrist &z = Z();
+    uint64_t h = 0;
+
+    for (int x=0; x<8; x++) {
+        for (int y=0; y<8; y++) {
+            pieceOnBoard *p = board[x][y];
+            if (p) h ^= z.piece[p->type + (p->color == BLACK ? 6 : 0)][x * 8 + y];
+        }
+    }
+
+    auto unmoved = [&](int x, int y, piece t, side c) {
+        pieceOnBoard *p = board[x][y];
+        return p && p->type == t && p->color == c && !p->hasMoved;
+    };
+
+    int mask = 0;
+    if (unmoved(4, 0, KING, WHITE)) {
+        if (unmoved(7, 0, ROOK, WHITE)) mask |= 1;
+        if (unmoved(0, 0, ROOK, WHITE)) mask |= 2;
+    }
+
+    if (unmoved(4, 0, KING, BLACK)) {
+        if (unmoved(7, 7, ROOK, BLACK)) mask |= 4;
+        if (unmoved(0, 7, ROOK, BLACK)) mask |= 8;
+    }
+
+    h ^= z.castle[mask];
+
+    if (epSquare.x >= 0) h ^= z.ep[epSquare.x];
+    if (toMove == BLACK) h ^= z.blackToMove;
+
+    return h;
+}
+
+engine::engine() {
+}
+
+engine::~engine() {
+    stopBot();
+}
