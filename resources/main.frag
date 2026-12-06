@@ -10,6 +10,7 @@ uniform sampler2D tex;
 uniform bool drawCircle;
 uniform bool uSolid;
 uniform vec4 uColor;
+uniform vec4 uTint;
 
 void main() {
     if(uSolid){
@@ -17,6 +18,7 @@ void main() {
         return;
     }
     vec4 col = texture(tex, vUV);
+    col.rgb = mix(col.rgb, uTint.rgb, uTint.a);
 
     if(drawCircle){
         float dist = length((vLocal-0.5f)*uSize);

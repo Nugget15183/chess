@@ -60,12 +60,16 @@ public:
 
     void update();
     void render();
-
     void resign();
-
     void resetBoard();
 
     bool isSqareValid(glm::ivec2 square, glm::ivec2 pAt, pieceOnBoard p);
+    bool attacks(glm::ivec2 from, glm::ivec2 to, const pieceOnBoard& p);
+    bool isSquareAttacked(glm::ivec2 sq, side by);
+    bool inCheck(side s);
+    bool isLegal(glm::ivec2 to, glm::ivec2 from, pieceOnBoard p);
+    bool hasLegalMove(side s);
+    void makeMove(glm::ivec2 from, glm::ivec2 to);
 
     int evaluate();
 
@@ -86,6 +90,10 @@ public:
     //0 to 1, game is in blacks favor -> whites
     float eval = 0.5f;
     double lastFrameTime = 0.0;
+    bool gameOver = false;
+
+    glm::ivec2 lastFrom = glm::ivec2(-1);
+    glm::ivec2 lastTo = glm::ivec2(-1);
 private:
     std::unique_ptr<bot> ai;
 

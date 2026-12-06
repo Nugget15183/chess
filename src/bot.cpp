@@ -14,7 +14,7 @@ std::vector<move> bot::genMoves(side s) {
             for (int tx = 0; tx < 8; tx++) {
                 for (int ty = 0; ty < 8; ty++) {
                     if (tx == x && ty == y) continue;
-                    if (e->isSqareValid({tx, ty}, {x, y}, *p)) {
+                    if (e->isLegal({tx, ty}, {x, y}, *p)) {
                         moves.push_back({{x, y}, {tx, ty}});
                     }
                 }
@@ -43,6 +43,18 @@ undo bot::makeMove(move m) {
     e->board[m.from.x][m.from.y] = nullptr;
     p->hasMoved = true;
 
+    if (p->type == KING && abs(m.to.x - m.from.x) == 2) {
+        int dir = (m.to.x > m.from.x) ? 1 : -1;
+        u.castled = true;
+        u.rfrom = {dir > 0 ? 7 : 0, m.from.y};
+        u.rto   = {m.from.x + dir, m.from.y};
+
+        pieceOnBoard* rook = e->board[u.rfrom.x][u.rfrom.y];
+        e->board[u.rto.x][u.rto.y] = rook;
+        e->board[u.rfrom.x][u.rfrom.y] = nullptr;
+        rook->hasMoved = true;
+    }
+
     if (p->type == PAWN && abs(m.to.y - m.from.y) == 2) {
         e->epSquare = glm::ivec2(m.from.x, (m.from.y + m.to.y) / 2);
     } else {
@@ -59,6 +71,13 @@ void bot::undoMove(move m, undo u) {
     e->board[m.to.x][m.to.y] = nullptr;
     e->board[u.capSqr.x][u.capSqr.y] = u.captured;
 
+    if (u.castled) {
+        pieceOnBoard* rook = e->board[u.rto.x][u.rto.y];
+        e->board[u.rfrom.x][u.rfrom.y] = rook;
+        e->board[u.rto.x][u.rto.y] = nullptr;
+        rook->hasMoved = false;
+    }
+
     p->hasMoved = u.hadMoved;
     e->epSquare = u.prevEp;
 }
@@ -66,19 +85,17 @@ void bot::undoMove(move m, undo u) {
 int bot::negamax(int depth, int alpha, int beta, side s) {
     if (depth == 0) return (s == WHITE ? 1 : -1) * e->evaluate();
 
+    std::vector<move> moves = genMoves(s);
+    if (moves.empty()) {
+        return e->inCheck(s) ? -(100000 + depth) : 0;
+    }
+
     side opp = s == WHITE ? BLACK : WHITE;
     int best = -1000000;
 
-    for (const move& m : genMoves(s)) {
+    for (const move& m : moves) {
         undo u = makeMove(m);
-
-        int score;
-        if (u.captured && u.captured->type == KING) {
-            score = 100000;
-        } else {
-            score = -negamax(depth - 1, -beta, -alpha, opp);
-        }
-
+        int score = -negamax(depth - 1, -beta, -alpha, opp);
         undoMove(m, u);
 
         if (score > best) best = score;
@@ -104,12 +121,7 @@ void bot::botMove(int depth) {
     for (const move& m : moves) {
         undo u = makeMove(m);
 
-        int score;
-        if (u.captured && u.captured->type == KING) {
-            score = 100000 + depth;
-        } else {
-            score = -negamax(depth - 1, -1000000, -alpha, e->playsAs);
-        }
+        int score = -negamax(depth - 1, -1000000, -alpha, e->playsAs);
 
         undoMove(m, u);
 
@@ -117,7 +129,5 @@ void bot::botMove(int depth) {
         if (best > alpha) alpha = best;
     }
 
-    undo u = makeMove(bestMove);
-    delete u.captured;
-    e->turn = e->playsAs;
+    e->makeMove(bestMove.from, bestMove.to);
 }

@@ -14,6 +14,10 @@ struct undo {
     bool hadMoved = false;
 
     glm::ivec2 prevEp;
+
+    bool castled = false;
+    glm::ivec2 rfrom;
+    glm::ivec2 rto;
 };
 
 
